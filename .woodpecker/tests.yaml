@@ -10,7 +10,7 @@ steps:
       - make check
 
   lint:
-    image: golangci/golangci-lint:latest
+    image: golangci/golangci-lint:latest@sha256:fbfcfd12a6f8d7f1b97b3362ca80fc2a244d46863148c73cb88e7793af96c481
     commands:
       - make lint
 

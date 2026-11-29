@@ -13,7 +13,7 @@ when:
 
 steps:
   publish:
-    image: woodpeckerci/plugin-docker-buildx
+    image: woodpeckerci/plugin-docker-buildx@sha256:a2b2c6b29a49ec3a72673607988acc03138765db2571375a54126325c97a47c6
     settings:
       registry: git.stellar.study
       repo: git.stellar.study/${CI_REPO_OWNER}/${CI_REPO_NAME}
