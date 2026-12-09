@@ -5,7 +5,7 @@ when:
 
 steps:
   check:
-    image: golang:1.27@sha256:5f1b98fa02fe396ebce2a0227a0e08309e11792915b9dd2e1f71053d7e7e6666
+    image: golang:1.27@sha256:a9a48511c94092783cd3f8021dc1588e1a8c38c7a1a1365dc14014785c9da7bc
     commands:
       - make check
 
@@ -15,6 +15,6 @@ steps:
       - make lint
 
   tidy:
-    image: golang:1.27@sha256:5f1b98fa02fe396ebce2a0227a0e08309e11792915b9dd2e1f71053d7e7e6666
+    image: golang:1.27@sha256:a9a48511c94092783cd3f8021dc1588e1a8c38c7a1a1365dc14014785c9da7bc
     commands:
       - make tidy
