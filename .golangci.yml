@@ -12,10 +12,110 @@ linters:
     - errorlint     # error wrapping mistakes
     - exhaustive    # non-exhaustive enum switches
     - nilerr        # returning nil when err is non-nil
+    # Imports and identifiers that are banned; each message says what to use.
+    - depguard
+    - forbidigo
+    # Security.
+    - gosec
+    # Rules of thumb; revive's are listed one by one below.
+    - revive
+    - gocritic
+    # Common mistakes.
+    - canonicalheader
+    - copyloopvar
+    - durationcheck
+    - errname
+    - fatcontext
+    - intrange
+    - nilnil
+    - recvcheck
+    # Tests.
+    - nolintlint
+    - testableexamples
+    - testifylint
+    - thelper
+    - tparallel
+    - usetesting
 
   settings:
     exhaustive:
       default-signifies-exhaustive: true
+
+    depguard:
+      rules:
+        superseded-packages:
+          list-mode: lax
+          deny:
+            - pkg: log$
+              desc: use log/slog, so every log line is logfmt on stdout
+            - pkg: github.com/sirupsen/logrus
+              desc: use log/slog, so every log line is logfmt on stdout
+            - pkg: go.uber.org/zap
+              desc: use log/slog, so every log line is logfmt on stdout
+            - pkg: github.com/rs/zerolog
+              desc: use log/slog, so every log line is logfmt on stdout
+            - pkg: io/ioutil
+              desc: deprecated since Go 1.16; use io and os
+            - pkg: math/rand$
+              desc: use math/rand/v2
+            - pkg: golang.org/x/net/context
+              desc: use context from the standard library
+            - pkg: github.com/pkg/errors
+              desc: use errors and fmt.Errorf from the standard library
+        telemetry-keeps-to-itself:
+          files:
+            - "**/internal/telemetry/*.go"
+          list-mode: strict
+          allow:
+            - $gostd
+            - github.com/prometheus/client_golang
+            - go.opentelemetry.io/otel
+
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^print(ln)?$
+          msg: write logs through the logger from internal/telemetry
+        - pattern: ^fmt\.Print(f|ln)?$
+          msg: log with log/slog; write a response body with io.WriteString or an encoder
+        - pattern: ^time\.Sleep$
+          msg: in a test use testing/synctest; in a service use a timer or a ticker
+        - pattern: ^http\.ListenAndServe(TLS)?$
+          msg: use server.Run; it sets header timeouts and drains on shutdown
+        - pattern: ^http\.DefaultServeMux$
+          msg: register routes on the mux the server builds
+
+    revive:
+      rules:
+        - name: bare-return
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: datarace
+        - name: deep-exit
+        - name: dot-imports
+        - name: empty-block
+        - name: error-naming
+        - name: error-return
+        - name: error-strings
+        - name: errorf
+        - name: identical-branches
+        - name: if-return
+        - name: indent-error-flow
+        - name: range
+        - name: receiver-naming
+        - name: redundant-import-alias
+        - name: superfluous-else
+        - name: time-naming
+        - name: unconditional-recursion
+        - name: unexported-return
+        - name: use-any
+        - name: var-naming
+        - name: waitgroup-by-value
+
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+      allow-unused: false
 
   exclusions:
     rules:
@@ -23,6 +123,16 @@ linters:
       - path: _test\.go
         linters:
           - errcheck
+      # Tests read repository files by path; that is what they are for
+      - path: _test\.go
+        linters:
+          - gosec
+        text: "G304:"
+      # Tests run the tools they test, with arguments chosen by the test
+      - path: _test\.go
+        linters:
+          - gosec
+        text: "G204:"
 
 formatters:
   enable:

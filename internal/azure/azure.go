@@ -33,6 +33,10 @@ func NewSource(timeout time.Duration) *Source {
 // Name returns the allowlist name.
 func (s *Source) Name() string { return "azure" }
 
+// Lists returns nil: the tags are known only once they are fetched, so until
+// then a tag answers 404 rather than 503.
+func (s *Source) Lists() []string { return nil }
+
 // Fetch retrieves the current Azure Service Tags JSON and returns IPv4 prefixes
 // for every official tag, keyed by tag name.
 func (s *Source) Fetch(ctx context.Context) (map[string][]string, error) {

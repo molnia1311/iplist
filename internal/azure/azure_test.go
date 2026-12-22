@@ -40,18 +40,21 @@ func TestFetchReturnsAllTags(t *testing.T) {
 		]
 	}`
 
+	// The page links to the JSON on the same server. Its address is known
+	// once the server listens.
+	var jsonURL string
 	mux := http.NewServeMux()
-	mux.HandleFunc("/details.aspx", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/details.aspx", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
-		url := "http://" + r.Host + "/data.json"
-		_, _ = w.Write([]byte(`window.__DLCDetails__={"downloadFile":[{"url":"` + url + `"}]}`))
+		_, _ = w.Write([]byte(`window.__DLCDetails__={"downloadFile":[{"url":"` + jsonURL + `"}]}`))
 	})
-	mux.HandleFunc("/data.json", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/data.json", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(jsonBody))
 	})
 	ts := httptest.NewServer(mux)
 	defer ts.Close()
+	jsonURL = ts.URL + "/data.json"
 
 	orig := detailsURL
 	defer func() { detailsURL = orig }()

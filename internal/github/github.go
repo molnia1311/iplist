@@ -32,6 +32,9 @@ func NewSource(timeout time.Duration) *Source {
 // Name returns the allowlist name.
 func (s *Source) Name() string { return "github" }
 
+// Lists names the one list the source serves.
+func (s *Source) Lists() []string { return []string{"github"} }
+
 // Fetch retrieves the GitHub meta API and returns relevant IPv4 CIDR prefixes
 // under the single key "github".
 func (s *Source) Fetch(ctx context.Context) (map[string][]string, error) {

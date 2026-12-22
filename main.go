@@ -1,14 +1,16 @@
-// iplist serves line-delimited IPv4 allowlists over HTTP.
+// Command iplist serves line-delimited IPv4 allowlists over HTTP, refreshed
+// from their sources: logfmt logs, traces, metrics, health endpoints and a
+// graceful shutdown.
 package main
 
 import (
 	"context"
 	"errors"
-	"flag"
-	"log"
-	"net/http"
+	"fmt"
+	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -16,56 +18,101 @@ import (
 	"git.stellar.study/stellar-study/iplist/internal/github"
 	"git.stellar.study/stellar-study/iplist/internal/m365"
 	"git.stellar.study/stellar-study/iplist/internal/server"
+	"git.stellar.study/stellar-study/iplist/internal/telemetry"
 )
 
-func main() {
-	addr := flag.String("addr", getEnv("LISTEN_ADDR", ":8080"), "address to listen on")
-	refresh := flag.Duration("refresh", getDurationEnv("REFRESH_INTERVAL", time.Hour), "how often to refresh allowlists")
-	timeout := flag.Duration("timeout", getDurationEnv("FETCH_TIMEOUT", 30*time.Second), "HTTP fetch timeout")
-	flag.Parse()
+type config struct {
+	httpAddr        string
+	metricsAddr     string
+	logLevel        slog.Level
+	shutdownTimeout time.Duration
+	refreshInterval time.Duration
+	fetchTimeout    time.Duration
+}
 
-	sources := []server.Source{
-		azure.NewSource(*timeout),
-		github.NewSource(*timeout),
-		m365.NewSource(*timeout),
+// loadConfig reads the environment, with defaults that suit local runs.
+func loadConfig(getenv func(string) string) (config, error) {
+	cfg := config{
+		httpAddr:        ":8080",
+		metricsAddr:     ":9090",
+		logLevel:        slog.LevelInfo,
+		shutdownTimeout: 10 * time.Second,
+		refreshInterval: time.Hour,
+		fetchTimeout:    30 * time.Second,
 	}
-
-	srv := server.New(*addr, *refresh, sources)
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	errCh := make(chan error, 1)
-	go func() {
-		errCh <- srv.Run(ctx)
-	}()
-
-	select {
-	case <-ctx.Done():
-		log.Println("shutting down")
-	case err := <-errCh:
-		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Fatalf("server error: %v", err)
+	for name, dst := range map[string]*string{"HTTP_ADDR": &cfg.httpAddr, "METRICS_ADDR": &cfg.metricsAddr} {
+		if value := getenv(name); value != "" {
+			*dst = value
 		}
 	}
+	switch strings.ToLower(getenv("LOG_LEVEL")) {
+	case "", "info":
+	case "debug":
+		cfg.logLevel = slog.LevelDebug
+	case "warn":
+		cfg.logLevel = slog.LevelWarn
+	case "error":
+		cfg.logLevel = slog.LevelError
+	default:
+		return cfg, fmt.Errorf("LOG_LEVEL %q: want debug, info, warn or error", getenv("LOG_LEVEL"))
+	}
+	for _, setting := range []struct {
+		name    string
+		dst     *time.Duration
+		example string
+	}{
+		{"SHUTDOWN_TIMEOUT", &cfg.shutdownTimeout, "10s"},
+		{"REFRESH_INTERVAL", &cfg.refreshInterval, "1h"},
+		{"FETCH_TIMEOUT", &cfg.fetchTimeout, "30s"},
+	} {
+		value := getenv(setting.name)
+		if value == "" {
+			continue
+		}
+		parsed, err := time.ParseDuration(value)
+		if err != nil || parsed <= 0 {
+			return cfg, fmt.Errorf("%s %q: want a positive duration such as %s", setting.name, value, setting.example)
+		}
+		*setting.dst = parsed
+	}
+	return cfg, nil
 }
 
-func getEnv(key, defaultValue string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return defaultValue
-}
-
-func getDurationEnv(key string, defaultValue time.Duration) time.Duration {
-	v := os.Getenv(key)
-	if v == "" {
-		return defaultValue
-	}
-	d, err := time.ParseDuration(v)
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx, os.Getenv)
+	stop()
 	if err != nil {
-		log.Printf("warning: invalid %s=%q, using default %v", key, v, defaultValue)
-		return defaultValue
+		slog.Error(err.Error())
+		os.Exit(1)
 	}
-	return d
+}
+
+func run(ctx context.Context, getenv func(string) string) error {
+	cfg, err := loadConfig(getenv)
+	if err != nil {
+		return err
+	}
+	logger := telemetry.NewLogger(cfg.logLevel)
+	stopTracing, err := telemetry.SetupTracing(ctx)
+	if err != nil {
+		return err
+	}
+	svc := server.New(server.Options{
+		Logger:          logger,
+		Registry:        telemetry.NewRegistry(),
+		HandlerTimeout:  10 * time.Second,
+		ShutdownTimeout: cfg.shutdownTimeout,
+		Sources: []server.Source{
+			azure.NewSource(cfg.fetchTimeout),
+			github.NewSource(cfg.fetchTimeout),
+			m365.NewSource(cfg.fetchTimeout),
+		},
+		RefreshInterval: cfg.refreshInterval,
+	})
+	err = errors.Join(svc.Run(ctx, cfg.httpAddr, cfg.metricsAddr), stopTracing(context.WithoutCancel(ctx)))
+	if err != nil {
+		logger.Error("service stopped with an error", slog.Any("error", err))
+	}
+	return err
 }

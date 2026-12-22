@@ -54,6 +54,11 @@ func NewSource(timeout time.Duration) *Source {
 // Name returns the allowlist name.
 func (s *Source) Name() string { return "m365" }
 
+// Lists names the service areas the source serves before anything is fetched.
+func (s *Source) Lists() []string {
+	return []string{"skype", "exchange", "sharepoint", "common"}
+}
+
 // Fetch retrieves the current Microsoft 365 endpoints and returns IPv4 prefixes
 // grouped by lowercase service area.
 func (s *Source) Fetch(ctx context.Context) (map[string][]string, error) {
