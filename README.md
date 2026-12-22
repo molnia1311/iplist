@@ -9,10 +9,10 @@ iplist serves line-delimited IPv4 allowlists over HTTP. It fetches them from Git
 | `GET /` | the routes, with one path per allowlist there is |
 | `GET /github` | the IPv4 CIDRs of GitHub, from its meta API |
 | `GET /azure/{tag}` | the IPv4 CIDRs of the Azure Service Tag `{tag}`, such as `/azure/AzureBotService`. The tag ignores case. |
-| `GET /m365/{area}` | the IPv4 CIDRs of a Microsoft 365 service area, such as `/m365/skype` or `/m365/exchange` |
+| `GET /m365/{area}` | the IPv4 CIDRs of a Microsoft 365 service area, such as `/m365/exchange` or `/m365/microsoftteams` |
 | `GET /healthz`, `GET /readyz` | the probes |
 
-A list answers one prefix per line. A list that was never fetched answers 503, saying why; once fetched, the last good list is served even while its source fails. A tag there is no list for answers 404. `/readyz` answers 503 until every source has been fetched once, whether or not that succeeded.
+A list answers one prefix per line. A list that was never fetched answers 503, saying why; once fetched, the last good list is served even while its source fails. A path there is no list for answers 404, and so does a list a source named but never returned, once that source has been fetched successfully. `/readyz` answers 503 until every source has been fetched once, whether or not that succeeded.
 
 The sources:
 

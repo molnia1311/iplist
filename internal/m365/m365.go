@@ -54,9 +54,12 @@ func NewSource(timeout time.Duration) *Source {
 // Name returns the allowlist name.
 func (s *Source) Name() string { return "m365" }
 
-// Lists names the service areas the source serves before anything is fetched.
+// Lists names the service areas the source serves before anything is fetched,
+// as the API spells them, in lowercase. Microsoft's documentation spells the
+// Teams area "Skype", but only as the value of the query parameter that
+// selects it: the serviceArea of the response has always been "MicrosoftTeams".
 func (s *Source) Lists() []string {
-	return []string{"skype", "exchange", "sharepoint", "common"}
+	return []string{"common", "exchange", "microsoftteams", "sharepoint"}
 }
 
 // Fetch retrieves the current Microsoft 365 endpoints and returns IPv4 prefixes

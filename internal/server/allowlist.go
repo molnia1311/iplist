@@ -84,10 +84,23 @@ type stored struct {
 }
 
 // replace keeps what a source fetched, with the time of the fetch, and returns
-// each list it kept.
+// each list it kept. A list the source named before it was ever fetched, and
+// did not return now, is dropped: the source does not serve it, so from here
+// on it answers 404 instead of 503 for good. A list that was fetched before is
+// kept, whatever this fetch returned.
 func (s *store) replace(source string, fetched map[string][]string, at time.Time) []stored {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	returned := make(map[string]bool, len(fetched))
+	for name := range fetched {
+		returned[listKey(source, name)] = true
+	}
+	prefix := source + ":"
+	for key, a := range s.lists {
+		if a.lastSuccess.IsZero() && !returned[key] && strings.HasPrefix(key, prefix) {
+			delete(s.lists, key)
+		}
+	}
 	kept := make([]stored, 0, len(fetched))
 	for name, prefixes := range fetched {
 		key := listKey(source, name)
