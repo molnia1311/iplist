@@ -55,7 +55,10 @@ func oneOfEachSource() []Source {
 			"github": {"1.2.3.4/32", "5.6.7.0/24"},
 		}},
 		&fakeSource{name: "m365", lists: []string{"common", "exchange", "microsoftteams", "sharepoint"}, fetched: map[string][]string{
+			"common":         {"23.103.160.0/20"},
+			"exchange":       {"40.92.0.0/15"},
 			"microsoftteams": {"52.112.0.0/14", "52.122.0.0/15"},
+			"sharepoint":     {"13.107.136.0/22"},
 		}},
 	}
 }
@@ -92,8 +95,7 @@ func TestRefreshServesTheLists(t *testing.T) {
 		{target: "/azure/MicrosoftTeams", wantCode: http.StatusOK, wantBody: "52.113.74.0/24\n"},
 		{target: "/m365/microsoftteams", wantCode: http.StatusOK, wantBody: "52.112.0.0/14\n52.122.0.0/15\n"},
 		{target: "/m365/MicrosoftTeams", wantCode: http.StatusOK, wantBody: "52.112.0.0/14\n52.122.0.0/15\n"},
-		// A service area the source did not return was never fetched.
-		{target: "/m365/exchange", wantCode: http.StatusServiceUnavailable, wantBody: "allowlist not yet available\n"},
+		{target: "/m365/exchange", wantCode: http.StatusOK, wantBody: "40.92.0.0/15\n"},
 		// A tag that is not one, or a path under one, answers 404.
 		{target: "/azure/NoSuchTag", wantCode: http.StatusNotFound, wantBody: "404 page not found\n"},
 		{target: "/azure/AzureBotService/extra", wantCode: http.StatusNotFound, wantBody: "404 page not found\n"},
@@ -128,8 +130,13 @@ func TestRefreshServesTheLists(t *testing.T) {
 func TestAFailedFetchKeepsTheLastGoodList(t *testing.T) {
 	t.Parallel()
 	github := &fakeSource{name: "github", lists: []string{"github"}, fetched: map[string][]string{"github": {"1.2.3.4/32"}}}
-	m365 := &fakeSource{name: "m365", lists: []string{"microsoftteams", "exchange"}, fetched: map[string][]string{"microsoftteams": {"52.112.0.0/14"}}}
-	svc, _ := newTestServer(t, quietLogger(), github, m365)
+	m365 := &fakeSource{name: "m365", lists: []string{"microsoftteams", "exchange"}, fetched: map[string][]string{
+		"microsoftteams": {"52.112.0.0/14"},
+		"exchange":       {"40.92.0.0/15"},
+	}}
+	// This one has failed from its first fetch, so it has nothing to serve.
+	azure := &fakeSource{name: "azure", lists: []string{"NewService"}, err: errors.New("upstream is down")}
+	svc, _ := newTestServer(t, quietLogger(), github, m365, azure)
 	svc.refreshAll(context.Background())
 
 	github.err = errors.New("upstream is down")
@@ -142,19 +149,60 @@ func TestAFailedFetchKeepsTheLastGoodList(t *testing.T) {
 	}{
 		"/github":              {http.StatusOK, "1.2.3.4/32\n"},
 		"/m365/microsoftteams": {http.StatusOK, "52.112.0.0/14\n"},
-		"/m365/exchange":       {http.StatusServiceUnavailable, "allowlist unavailable: too many requests\n"},
+		"/m365/exchange":       {http.StatusOK, "40.92.0.0/15\n"},
+		"/azure/NewService":    {http.StatusServiceUnavailable, "allowlist unavailable: upstream is down\n"},
 	} {
 		if got := serve(svc, http.MethodGet, target); got.Code != want.code || got.Body.String() != want.body {
 			t.Errorf("GET %s answered %d %q, want %d %q", target, got.Code, got.Body.String(), want.code, want.body)
 		}
 	}
-	for _, tt := range []struct{ key, status string }{
-		{"github:github", "success"}, {"github:github", "failure"},
-		{"m365:microsoftteams", "success"}, {"m365:microsoftteams", "failure"}, {"m365:exchange", "failure"},
+	for _, tt := range []struct {
+		key, status string
+		want        float64
+	}{
+		{"github:github", "success", 1}, {"github:github", "failure", 1},
+		{"m365:exchange", "success", 1}, {"m365:exchange", "failure", 1},
+		{"azure:newservice", "failure", 2}, {"azure:newservice", "success", 0},
 	} {
-		if got := testutil.ToFloat64(svc.listMetrics.fetches.WithLabelValues(tt.key, tt.status)); got != 1 {
-			t.Errorf("iplist_fetch_total{list=%q,status=%q} is %v, want 1", tt.key, tt.status, got)
+		if got := testutil.ToFloat64(svc.listMetrics.fetches.WithLabelValues(tt.key, tt.status)); got != tt.want {
+			t.Errorf("iplist_fetch_total{list=%q,status=%q} is %v, want %v", tt.key, tt.status, got, tt.want)
 		}
+	}
+}
+
+func TestAListTheFetchDoesNotReturnIsDropped(t *testing.T) {
+	t.Parallel()
+	// The Microsoft 365 source once named a skype area. The API returns
+	// microsoftteams instead.
+	src := &fakeSource{name: "m365", lists: []string{"skype", "exchange"}, fetched: map[string][]string{
+		"exchange":       {"40.92.0.0/15"},
+		"microsoftteams": {"52.112.0.0/14"},
+	}}
+	svc, _ := newTestServer(t, quietLogger(), src)
+
+	// Until the source is fetched, a list it names is expected.
+	if got := serve(svc, http.MethodGet, "/m365/skype"); got.Code != http.StatusServiceUnavailable {
+		t.Errorf("GET /m365/skype answered %d before the fetch, want 503", got.Code)
+	}
+
+	svc.refreshAll(context.Background())
+
+	// The fetch did not return it: there is no list, and no route for it.
+	if got := serve(svc, http.MethodGet, "/m365/skype"); got.Code != http.StatusNotFound {
+		t.Errorf("GET /m365/skype answered %d after the fetch, want 404", got.Code)
+	}
+	if index := serve(svc, http.MethodGet, "/").Body.String(); strings.Contains(index, "/m365/skype") {
+		t.Errorf("the index still lists /m365/skype:\n%s", index)
+	}
+	if got := serve(svc, http.MethodGet, "/m365/microsoftteams"); got.Code != http.StatusOK || got.Body.String() != "52.112.0.0/14\n" {
+		t.Errorf("GET /m365/microsoftteams answered %d %q, want 200 with the list", got.Code, got.Body.String())
+	}
+
+	// A list that was fetched is kept when a later fetch leaves it out.
+	src.fetched = map[string][]string{"microsoftteams": {"52.112.0.0/14"}}
+	svc.refreshAll(context.Background())
+	if got := serve(svc, http.MethodGet, "/m365/exchange"); got.Code != http.StatusOK || got.Body.String() != "40.92.0.0/15\n" {
+		t.Errorf("GET /m365/exchange answered %d %q after a fetch without it, want the last good list", got.Code, got.Body.String())
 	}
 }
 
