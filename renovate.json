@@ -1,3 +1,40 @@
 {
-  "$schema": "https://docs.renovatebot.com/renovate-schema.json"
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "docker:pinDigests"],
+  "automerge": true,
+  "packageRules": [
+    {
+      "description": "A major update is a decision, so it waits for a person or an agent.",
+      "matchUpdateTypes": ["major"],
+      "automerge": false
+    },
+    {
+      "description": "The CI image and the Makefile pin move in one pull request; pins_test.go needs them to agree.",
+      "matchPackageNames": ["golangci/golangci-lint", "github.com/golangci/golangci-lint/v2"],
+      "groupName": "golangci-lint"
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "fileMatch": ["^Makefile$"],
+      "matchStrings": ["LINT_VERSION := (?<currentValue>v\\S+)"],
+      "depNameTemplate": "github.com/golangci/golangci-lint/v2",
+      "datasourceTemplate": "go"
+    },
+    {
+      "customType": "regex",
+      "fileMatch": ["^Makefile$"],
+      "matchStrings": ["VULNCHECK_VERSION := (?<currentValue>v\\S+)"],
+      "depNameTemplate": "golang.org/x/vuln",
+      "datasourceTemplate": "go"
+    },
+    {
+      "customType": "regex",
+      "fileMatch": ["^Makefile$"],
+      "matchStrings": ["KUBECONFORM_VERSION := (?<currentValue>v\\S+)"],
+      "depNameTemplate": "github.com/yannh/kubeconform",
+      "datasourceTemplate": "go"
+    }
+  ]
 }

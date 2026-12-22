@@ -1,5 +1,6 @@
-# Builds and pushes a container image to the Gitea package registry.
-# Runs only after the tests workflow passes on the default branch.
+# Builds and pushes a container image to the Gitea package registry, after the
+# tests workflow passes. auto_tag pushes `latest` from the default branch and
+# `X`, `X.Y`, `X.Y.Z` from a semver tag like v1.2.3.
 #
 # Registry secrets (gitea_user, gitea_password) are org-level — no per-repo setup needed.
 
@@ -13,13 +14,13 @@ when:
 
 steps:
   publish:
-    image: woodpeckerci/plugin-docker-buildx@sha256:aa82283cac2dc6dd3fb6e83b53caed72125e2a04b92871f6d3570566d6c7eb8f
+    image: woodpeckerci/plugin-docker-buildx:6.1.2@sha256:d26b69cbe748b8a219c707e7889d5ffb3f9214bc3c480c30fe857ff85954267c
     settings:
       registry: git.stellar.study
       repo: git.stellar.study/${CI_REPO_OWNER}/${CI_REPO_NAME}
+      auto_tag: true
       tags:
         - ${CI_COMMIT_SHA:0:8}
-      auto_tag: true
       username:
         from_secret: gitea_user
       password:

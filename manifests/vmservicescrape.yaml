@@ -1,0 +1,13 @@
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMServiceScrape
+metadata:
+  name: iplist
+  labels:
+    app: iplist
+spec:
+  selector:
+    matchLabels:
+      app: iplist
+  endpoints:
+    - port: metrics
+      path: /metrics

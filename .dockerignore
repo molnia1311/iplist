@@ -1,0 +1,20 @@
+# Everything `COPY . .` must not see: the image needs only the Go module.
+.git
+.github
+.gitea
+.woodpecker
+.dockerignore
+.golangci.yml
+AGENTS.md
+Dockerfile
+Makefile
+README.md
+renovate.json
+*_test.go
+dist/
+*.out
+coverage.*
+
+# Not needed to build the image
+manifests
+

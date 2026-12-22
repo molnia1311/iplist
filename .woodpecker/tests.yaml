@@ -1,3 +1,5 @@
+# Runs on tags too: build depends on this workflow, and a workflow whose
+# dependency is filtered out is skipped with it.
 when:
   - event: push
   - event: pull_request
@@ -5,16 +7,22 @@ when:
 
 steps:
   check:
-    image: golang:1.27@sha256:a9a48511c94092783cd3f8021dc1588e1a8c38c7a1a1365dc14014785c9da7bc
+    image: golang:1.27@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a
     commands:
       - make check
 
   lint:
-    image: golangci/golangci-lint:latest@sha256:8e228091f8898f4c47250baee41ec2a45efe3a4e8d34872a3d041b05ce86ff93
+    image: golangci/golangci-lint:v2.16.0@sha256:8e228091f8898f4c47250baee41ec2a45efe3a4e8d34872a3d041b05ce86ff93
     commands:
       - make lint
 
   tidy:
-    image: golang:1.27@sha256:a9a48511c94092783cd3f8021dc1588e1a8c38c7a1a1365dc14014785c9da7bc
+    image: golang:1.27@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a
     commands:
       - make tidy
+
+  # Reachable vulnerabilities in dependencies, and the manifests Argo CD applies.
+  audit:
+    image: golang:1.27@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a
+    commands:
+      - make vulncheck manifests

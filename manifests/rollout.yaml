@@ -1,0 +1,70 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: iplist
+  labels:
+    app: iplist
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  # A Rollout has no rolling update strategy. Canary without steps is the
+  # documented way to get one: the new version scales up, then the old one down.
+  strategy:
+    canary:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: iplist
+  template:
+    metadata:
+      labels:
+        app: iplist
+    spec:
+      automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: gitea-package-token
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: iplist
+          image: git.stellar.study/stellar-study/iplist:latest
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: metrics
+              containerPort: 9090
+          env:
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: http://telemetry:4318
+            - name: OTEL_SERVICE_NAME
+              value: iplist
+            - name: OTEL_TRACES_SAMPLER
+              value: parentbased_traceidratio
+            - name: OTEL_TRACES_SAMPLER_ARG
+              value: "0.1"
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
