@@ -12,25 +12,25 @@ func TestFetchGroupsAndFilters(t *testing.T) {
 	versionBody := `{"instance":"Worldwide","latest":"2023100101"}`
 	endpointsBody := `[
 		{
-			"id": 1,
-			"serviceArea": "Skype",
-			"serviceAreaDisplayName": "Skype and Teams",
+			"id": 11,
+			"serviceArea": "MicrosoftTeams",
+			"serviceAreaDisplayName": "Microsoft Teams",
 			"ips": ["52.112.0.0/14", "2001:db8::/32", "52.122.0.0/15"]
 		},
 		{
-			"id": 2,
-			"serviceArea": "Skype",
-			"serviceAreaDisplayName": "Skype and Teams",
+			"id": 12,
+			"serviceArea": "MicrosoftTeams",
+			"serviceAreaDisplayName": "Microsoft Teams",
 			"ips": ["52.122.0.0/15", "13.107.64.0/18"]
 		},
 		{
-			"id": 3,
+			"id": 46,
 			"serviceArea": "Common",
-			"serviceAreaDisplayName": "Common",
+			"serviceAreaDisplayName": "Microsoft 365 Common and Office Online",
 			"ips": ["23.103.160.0/20"]
 		},
 		{
-			"id": 4,
+			"id": 8,
 			"serviceArea": "Exchange",
 			"serviceAreaDisplayName": "Exchange Online",
 			"urls": ["outlook.office365.com"]
@@ -68,17 +68,17 @@ func TestFetchGroupsAndFilters(t *testing.T) {
 		t.Fatalf("got %d areas, want 2: %v", len(result), result)
 	}
 
-	skype, ok := result["skype"]
+	teams, ok := result["microsoftteams"]
 	if !ok {
-		t.Fatalf("missing skype area")
+		t.Fatalf("missing microsoftteams area")
 	}
-	wantSkype := []string{"13.107.64.0/18", "52.112.0.0/14", "52.122.0.0/15"}
-	if len(skype) != len(wantSkype) {
-		t.Fatalf("skype: got %d prefixes, want %d: %v", len(skype), len(wantSkype), skype)
+	wantTeams := []string{"13.107.64.0/18", "52.112.0.0/14", "52.122.0.0/15"}
+	if len(teams) != len(wantTeams) {
+		t.Fatalf("microsoftteams: got %d prefixes, want %d: %v", len(teams), len(wantTeams), teams)
 	}
-	for i, p := range wantSkype {
-		if skype[i] != p {
-			t.Errorf("skype prefix %d: got %s, want %s", i, skype[i], p)
+	for i, p := range wantTeams {
+		if teams[i] != p {
+			t.Errorf("microsoftteams prefix %d: got %s, want %s", i, teams[i], p)
 		}
 	}
 
@@ -94,11 +94,23 @@ func TestFetchGroupsAndFilters(t *testing.T) {
 	if _, ok := result["exchange"]; ok {
 		t.Fatalf("exchange should have been skipped (URL-only)")
 	}
+
+	// Every area the API returns is one the source names before anything is
+	// fetched: an area it does not name answers 404 until the first fetch.
+	named := map[string]bool{}
+	for _, name := range src.Lists() {
+		named[name] = true
+	}
+	for area := range result {
+		if !named[area] {
+			t.Errorf("the API returned the area %q, which Lists() does not name", area)
+		}
+	}
 }
 
 func TestFetchUnchangedVersionSkipsEndpoints(t *testing.T) {
 	versionBody := `{"instance":"Worldwide","latest":"2023100101"}`
-	endpointsBody := `[{"id":1,"serviceArea":"Skype","ips":["52.112.0.0/14"]}]`
+	endpointsBody := `[{"id":11,"serviceArea":"MicrosoftTeams","ips":["52.112.0.0/14"]}]`
 
 	callCount := 0
 	mux := http.NewServeMux()
@@ -138,7 +150,7 @@ func TestFetchUnchangedVersionSkipsEndpoints(t *testing.T) {
 	if callCount != 1 {
 		t.Fatalf("second fetch: endpoints called %d times, want 1", callCount)
 	}
-	if got, ok := result["skype"]; !ok || len(got) != 1 || got[0] != "52.112.0.0/14" {
+	if got, ok := result["microsoftteams"]; !ok || len(got) != 1 || got[0] != "52.112.0.0/14" {
 		t.Fatalf("unexpected result on unchanged version: %v", result)
 	}
 }
@@ -146,7 +158,7 @@ func TestFetchUnchangedVersionSkipsEndpoints(t *testing.T) {
 func TestFetchErrorRetainsPreviousResult(t *testing.T) {
 	versionBody := `{"instance":"Worldwide","latest":"2023100101"}`
 	errorVersionBody := `{"instance":"Worldwide","latest":"2023100102"}`
-	endpointsBody := `[{"id":1,"serviceArea":"Skype","ips":["52.112.0.0/14"]}]`
+	endpointsBody := `[{"id":11,"serviceArea":"MicrosoftTeams","ips":["52.112.0.0/14"]}]`
 
 	currentVersion := versionBody
 	endpointsStatus := http.StatusOK

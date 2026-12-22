@@ -54,8 +54,8 @@ func oneOfEachSource() []Source {
 		&fakeSource{name: "github", lists: []string{"github"}, fetched: map[string][]string{
 			"github": {"1.2.3.4/32", "5.6.7.0/24"},
 		}},
-		&fakeSource{name: "m365", lists: []string{"skype", "exchange", "sharepoint", "common"}, fetched: map[string][]string{
-			"skype": {"52.112.0.0/14", "52.122.0.0/15"},
+		&fakeSource{name: "m365", lists: []string{"common", "exchange", "microsoftteams", "sharepoint"}, fetched: map[string][]string{
+			"microsoftteams": {"52.112.0.0/14", "52.122.0.0/15"},
 		}},
 	}
 }
@@ -90,8 +90,8 @@ func TestRefreshServesTheLists(t *testing.T) {
 		{target: "/azure/azurebotservice", wantCode: http.StatusOK, wantBody: "13.107.42.0/24\n"},
 		{target: "/azure/azureBotService", wantCode: http.StatusOK, wantBody: "13.107.42.0/24\n"},
 		{target: "/azure/MicrosoftTeams", wantCode: http.StatusOK, wantBody: "52.113.74.0/24\n"},
-		{target: "/m365/skype", wantCode: http.StatusOK, wantBody: "52.112.0.0/14\n52.122.0.0/15\n"},
-		{target: "/m365/Skype", wantCode: http.StatusOK, wantBody: "52.112.0.0/14\n52.122.0.0/15\n"},
+		{target: "/m365/microsoftteams", wantCode: http.StatusOK, wantBody: "52.112.0.0/14\n52.122.0.0/15\n"},
+		{target: "/m365/MicrosoftTeams", wantCode: http.StatusOK, wantBody: "52.112.0.0/14\n52.122.0.0/15\n"},
 		// A service area the source did not return was never fetched.
 		{target: "/m365/exchange", wantCode: http.StatusServiceUnavailable, wantBody: "allowlist not yet available\n"},
 		// A tag that is not one, or a path under one, answers 404.
@@ -117,8 +117,8 @@ func TestRefreshServesTheLists(t *testing.T) {
 		"  GET /healthz\n" +
 		"  GET /m365/common\n" +
 		"  GET /m365/exchange\n" +
+		"  GET /m365/microsoftteams\n" +
 		"  GET /m365/sharepoint\n" +
-		"  GET /m365/skype\n" +
 		"  GET /readyz\n"
 	if got := serve(svc, http.MethodGet, "/"); got.Code != http.StatusOK || got.Body.String() != want {
 		t.Errorf("GET / answered %d %q, want 200 %q", got.Code, got.Body.String(), want)
@@ -128,7 +128,7 @@ func TestRefreshServesTheLists(t *testing.T) {
 func TestAFailedFetchKeepsTheLastGoodList(t *testing.T) {
 	t.Parallel()
 	github := &fakeSource{name: "github", lists: []string{"github"}, fetched: map[string][]string{"github": {"1.2.3.4/32"}}}
-	m365 := &fakeSource{name: "m365", lists: []string{"skype", "exchange"}, fetched: map[string][]string{"skype": {"52.112.0.0/14"}}}
+	m365 := &fakeSource{name: "m365", lists: []string{"microsoftteams", "exchange"}, fetched: map[string][]string{"microsoftteams": {"52.112.0.0/14"}}}
 	svc, _ := newTestServer(t, quietLogger(), github, m365)
 	svc.refreshAll(context.Background())
 
@@ -140,9 +140,9 @@ func TestAFailedFetchKeepsTheLastGoodList(t *testing.T) {
 		code int
 		body string
 	}{
-		"/github":        {http.StatusOK, "1.2.3.4/32\n"},
-		"/m365/skype":    {http.StatusOK, "52.112.0.0/14\n"},
-		"/m365/exchange": {http.StatusServiceUnavailable, "allowlist unavailable: too many requests\n"},
+		"/github":              {http.StatusOK, "1.2.3.4/32\n"},
+		"/m365/microsoftteams": {http.StatusOK, "52.112.0.0/14\n"},
+		"/m365/exchange":       {http.StatusServiceUnavailable, "allowlist unavailable: too many requests\n"},
 	} {
 		if got := serve(svc, http.MethodGet, target); got.Code != want.code || got.Body.String() != want.body {
 			t.Errorf("GET %s answered %d %q, want %d %q", target, got.Code, got.Body.String(), want.code, want.body)
@@ -150,7 +150,7 @@ func TestAFailedFetchKeepsTheLastGoodList(t *testing.T) {
 	}
 	for _, tt := range []struct{ key, status string }{
 		{"github:github", "success"}, {"github:github", "failure"},
-		{"m365:skype", "success"}, {"m365:skype", "failure"}, {"m365:exchange", "failure"},
+		{"m365:microsoftteams", "success"}, {"m365:microsoftteams", "failure"}, {"m365:exchange", "failure"},
 	} {
 		if got := testutil.ToFloat64(svc.listMetrics.fetches.WithLabelValues(tt.key, tt.status)); got != 1 {
 			t.Errorf("iplist_fetch_total{list=%q,status=%q} is %v, want 1", tt.key, tt.status, got)
@@ -257,9 +257,9 @@ func TestMetricsPortReportsEachAllowlist(t *testing.T) {
 		`# TYPE iplist_prefixes_total gauge`,
 		`iplist_prefixes_total{list="github:github"} 2`,
 		`iplist_prefixes_total{list="azure:azurebotservice"} 1`,
-		`iplist_prefixes_total{list="m365:skype"} 2`,
+		`iplist_prefixes_total{list="m365:microsoftteams"} 2`,
 		`# TYPE iplist_fetch_total counter`,
-		`iplist_fetch_total{list="m365:skype",status="success"} 1`,
+		`iplist_fetch_total{list="m365:microsoftteams",status="success"} 1`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("/metrics lacks %q", want)
