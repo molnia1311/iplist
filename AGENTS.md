@@ -13,6 +13,7 @@ Run `make check && make lint && make tidy && make vulncheck manifests` and fix w
 - `main.go` reads the environment and starts the service.
 - `internal/server`: the routes, their middleware, and the shutdown. Add routes there; keep `/healthz` and `/readyz`, the probes use them.
 - `internal/telemetry`: logs, traces and metrics. It may import only the standard library and the two telemetry libraries, so nothing from the app leaks into it.
+- `internal/azure`, `internal/github`, `internal/m365`: the sources the allowlists are fetched from. Each implements `server.Source`; `main.go` passes the sources to the server.
 
 Move anything other repositories must not import under `internal/`.
 

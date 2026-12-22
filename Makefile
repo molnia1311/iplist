@@ -13,7 +13,7 @@ LINT_MODULE := github.com/golangci/golangci-lint/v2/cmd/golangci-lint
 LINT_ARGS := run ./...
 # Coverage floor for the whole module, in percent. Raise it as tests are added;
 # lowering it to make a change pass keeps less tested code.
-COVER_MIN := 65
+COVER_MIN := 80
 
 # `check` uses only the Go toolchain — runs anywhere Go is installed.
 check: fmt idioms vet build test

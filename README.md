@@ -1,6 +1,24 @@
 # iplist
 
-iplist is an HTTP service. Replace this paragraph with one about what it does.
+iplist serves line-delimited IPv4 allowlists over HTTP. It fetches them from GitHub, Azure and Microsoft 365, keeps them in memory, and fetches them again every hour.
+
+## Endpoints
+
+| Route | Serves |
+|---|---|
+| `GET /` | the routes, with one path per allowlist there is |
+| `GET /github` | the IPv4 CIDRs of GitHub, from its meta API |
+| `GET /azure/{tag}` | the IPv4 CIDRs of the Azure Service Tag `{tag}`, such as `/azure/AzureBotService`. The tag ignores case. |
+| `GET /m365/{area}` | the IPv4 CIDRs of a Microsoft 365 service area, such as `/m365/skype` or `/m365/exchange` |
+| `GET /healthz`, `GET /readyz` | the probes |
+
+A list answers one prefix per line. A list that was never fetched answers 503, saying why; once fetched, the last good list is served even while its source fails. A tag there is no list for answers 404. `/readyz` answers 503 until every source has been fetched once, whether or not that succeeded.
+
+The sources:
+
+- GitHub meta API: https://api.github.com/meta
+- Azure Service Tags, Public Cloud: https://www.microsoft.com/en-us/download/details.aspx?id=56519
+- Microsoft 365 web service: https://endpoints.office.com/endpoints/Worldwide
 
 ## Gates
 
@@ -26,12 +44,25 @@ CI runs all of them on every push, pull request and tag. `pins_test.go`, `rules_
 
 Tracing is off until `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is set. Each request is logged with its route, status, duration and `trace_id`, which links the log line to its trace.
 
+Besides the HTTP metrics, the registry holds one series per allowlist, with `list` the allowlist's name, `source:list`:
+
+| Metric | Type | Labels | Description |
+|---|---|---|---|
+| `iplist_prefixes_total` | gauge | `list` | Number of IPv4 prefixes cached for each allowlist. |
+| `iplist_fetch_total` | counter | `list`, `status` | Total number of fetch attempts per allowlist and outcome. |
+| `iplist_last_success_timestamp` | gauge | `list` | Unix timestamp of the last successful fetch for each allowlist. |
+| `iplist_staleness_seconds` | gauge | `list` | Seconds since the last successful fetch for each allowlist. |
+
+`status` is `success` or `failure`. A failed fetch is counted against every list of its source, even before one succeeded; the other three appear with a list's first successful fetch.
+
 | Variable | Default | |
 |---|---|---|
-| `HTTP_ADDR` | `:8080` | the app routes |
+| `HTTP_ADDR` | `:8080` | the allowlist routes |
 | `METRICS_ADDR` | `:9090` | `/metrics` |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 | `SHUTDOWN_TIMEOUT` | `10s` | how long in-flight requests may finish |
+| `REFRESH_INTERVAL` | `1h` | how often the sources are fetched |
+| `FETCH_TIMEOUT` | `30s` | how long a request to a source may take |
 
 ## What is banned
 

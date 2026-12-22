@@ -18,7 +18,7 @@ import (
 	"git.stellar.study/stellar-study/iplist/internal/telemetry"
 )
 
-func newTestServer(t *testing.T, logger *slog.Logger) (*Server, *prometheus.Registry) {
+func newTestServer(t *testing.T, logger *slog.Logger, sources ...Source) (*Server, *prometheus.Registry) {
 	t.Helper()
 	registry := telemetry.NewRegistry()
 	return New(Options{
@@ -26,31 +26,45 @@ func newTestServer(t *testing.T, logger *slog.Logger) (*Server, *prometheus.Regi
 		Registry:        registry,
 		HandlerTimeout:  time.Second,
 		ShutdownTimeout: time.Second,
+		Sources:         sources,
+		RefreshInterval: time.Hour,
 	}), registry
 }
 
 func TestRoutes(t *testing.T) {
 	t.Parallel()
-	svc, _ := newTestServer(t, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
+	svc, _ := newTestServer(t, quietLogger(),
+		&fakeSource{name: "github", lists: []string{"github"}, fetched: map[string][]string{"github": {"1.2.3.4/32"}}})
 	tests := []struct {
 		method, target string
 		wantCode       int
 		wantBody       string
 	}{
 		{method: http.MethodGet, target: "/healthz", wantCode: http.StatusOK, wantBody: "ok\n"},
-		{method: http.MethodGet, target: "/readyz", wantCode: http.StatusOK, wantBody: "ready\n"},
-		{method: http.MethodGet, target: "/hello?name=Go", wantCode: http.StatusOK, wantBody: "{\"message\":\"hello, Go!\"}\n"},
-		{method: http.MethodGet, target: "/hello?name=%20%20", wantCode: http.StatusBadRequest, wantBody: "name must not be blank\n"},
-		{method: http.MethodPost, target: "/hello", wantCode: http.StatusMethodNotAllowed, wantBody: "Method Not Allowed\n"},
+		// Nothing was fetched yet: a list that is known answers 503, and a tag 404.
+		{
+			method: http.MethodGet, target: "/github",
+			wantCode: http.StatusServiceUnavailable, wantBody: "allowlist not yet available\n",
+		},
+		{
+			method: http.MethodGet, target: "/readyz",
+			wantCode: http.StatusServiceUnavailable, wantBody: "allowlists are being fetched\n",
+		},
+		{method: http.MethodGet, target: "/azure/AzureBotService", wantCode: http.StatusNotFound, wantBody: "404 page not found\n"},
+		{method: http.MethodPost, target: "/github", wantCode: http.StatusMethodNotAllowed, wantBody: "Method Not Allowed\n"},
+		// Metrics are on their own port, not among the routes.
+		{method: http.MethodGet, target: "/metrics", wantCode: http.StatusNotFound, wantBody: "404 page not found\n"},
+		// A path nobody serves answers 404.
 		{method: http.MethodGet, target: "/nowhere", wantCode: http.StatusNotFound, wantBody: "404 page not found\n"},
+		// Every route is a GET route, so the mux itself answers another method.
+		{method: http.MethodPost, target: "/nowhere", wantCode: http.StatusMethodNotAllowed, wantBody: "Method Not Allowed\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.method+" "+tt.target, func(t *testing.T) {
 			t.Parallel()
-			recorder := httptest.NewRecorder()
-			svc.Handler().ServeHTTP(recorder, httptest.NewRequest(tt.method, tt.target, nil))
-			if recorder.Code != tt.wantCode || recorder.Body.String() != tt.wantBody {
-				t.Errorf("got %d %q, want %d %q", recorder.Code, recorder.Body.String(), tt.wantCode, tt.wantBody)
+			got := serve(svc, tt.method, tt.target)
+			if got.Code != tt.wantCode || got.Body.String() != tt.wantBody {
+				t.Errorf("got %d %q, want %d %q", got.Code, got.Body.String(), tt.wantCode, tt.wantBody)
 			}
 		})
 	}
@@ -61,15 +75,17 @@ func TestObserveRecordsMetricsAndLogsTheRequest(t *testing.T) {
 	var logs bytes.Buffer
 	svc, registry := newTestServer(t, slog.New(slog.NewTextHandler(&logs, nil)))
 
-	svc.Handler().ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/hello?name=Go", nil))
+	serve(svc, http.MethodGet, "/azure/AzureBotService")
 
-	if requests := testutil.ToFloat64(svc.metrics.requests.WithLabelValues("GET", "/hello", "200")); requests != 1 {
+	// The route is the pattern the mux matched, so all the tags of a source
+	// share one series instead of adding one per tag.
+	if requests := testutil.ToFloat64(svc.metrics.requests.WithLabelValues("GET", "/azure/{tag}", "404")); requests != 1 {
 		t.Errorf("http_requests_total is %v, want 1", requests)
 	}
 	if n := testutil.CollectAndCount(registry, "http_request_duration_seconds"); n == 0 {
 		t.Error("http_request_duration_seconds was not recorded")
 	}
-	for _, want := range []string{`msg=request`, `method=GET`, `route=/hello`, `code=200`} {
+	for _, want := range []string{`msg=request`, `method=GET`, `route=/azure/{tag}`, `code=404`} {
 		if !strings.Contains(logs.String(), want) {
 			t.Errorf("request log lacks %q: %s", want, logs.String())
 		}
@@ -78,7 +94,7 @@ func TestObserveRecordsMetricsAndLogsTheRequest(t *testing.T) {
 
 func TestMetricsPortServesOnlyMetrics(t *testing.T) {
 	t.Parallel()
-	svc, _ := newTestServer(t, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
+	svc, _ := newTestServer(t, quietLogger())
 
 	metrics := httptest.NewRecorder()
 	svc.metricsHTTP.Handler.ServeHTTP(metrics, httptest.NewRequest(http.MethodGet, "/metrics", nil))

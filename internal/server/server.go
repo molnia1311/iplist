@@ -1,16 +1,16 @@
-// Package server serves the HTTP routes of the service and shuts down cleanly.
+// Package server serves the allowlists over HTTP, keeps them fresh, and shuts
+// down cleanly.
 package server
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
-	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -28,47 +28,61 @@ type Options struct {
 	HandlerTimeout time.Duration
 	// ShutdownTimeout bounds the drain of in-flight requests on shutdown.
 	ShutdownTimeout time.Duration
+	// Sources are fetched all at once whenever the allowlists are refreshed.
+	Sources []Source
+	// RefreshInterval is how often the sources are fetched. The first fetch
+	// starts with Run.
+	RefreshInterval time.Duration
 }
 
-// Server runs two listeners: the app routes, and metrics on their own port.
+// Server runs two listeners: the allowlist routes, and metrics on their own
+// port.
 type Server struct {
 	app         *http.Server
 	metricsHTTP *http.Server
 	metrics     *metrics
+	listMetrics *listMetrics
+	lists       *store
 	opts        Options
+	// ready is set once every source has been fetched, successfully or not.
+	// Until then /readyz answers 503. A source that is down at startup does
+	// not keep the service unready: its lists answer 503, and the next
+	// refresh fetches it again.
+	ready atomic.Bool
 }
 
 // New builds the server around the routes.
 func New(opts Options) *Server {
-	m := newMetrics(opts.Registry)
-	app := withRoute(routes())
+	s := &Server{lists: newStore(opts.Sources), opts: opts}
+	s.metrics = newMetrics(opts.Registry)
+	s.listMetrics = newListMetrics(opts.Registry, s.lists)
+	app := withRoute(s.routes())
 	app = timeout(opts.HandlerTimeout, app)
-	app = observe(opts.Logger, m, app)
+	app = observe(opts.Logger, s.metrics, app)
 	app = otelhttp.NewHandler(app, "http.server")
 	metricsMux := http.NewServeMux()
 	metricsMux.Handle("GET /metrics", promhttp.HandlerFor(opts.Registry, promhttp.HandlerOpts{}))
-	return &Server{
-		metrics: m,
-		app: &http.Server{
-			Handler:           app,
-			ReadHeaderTimeout: 5 * time.Second,
-			IdleTimeout:       65 * time.Second,
-		},
-		metricsHTTP: &http.Server{
-			Handler:           metricsMux,
-			ReadHeaderTimeout: 5 * time.Second,
-		},
-		opts: opts,
+	s.app = &http.Server{
+		Handler:           app,
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       65 * time.Second,
 	}
+	s.metricsHTTP = &http.Server{
+		Handler:           metricsMux,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	return s
 }
 
-// Handler serves the app routes. It is what the http listener serves, and what
-// tests call.
+// Handler serves the allowlist routes. It is what the http listener serves,
+// and what tests call.
 func (s *Server) Handler() http.Handler { return s.app.Handler }
 
-// Run serves on the two listeners until ctx is done, then drains in-flight
-// requests for at most ShutdownTimeout.
+// Run starts refreshing the allowlists, serves on the two listeners until ctx
+// is done, then drains in-flight requests for at most ShutdownTimeout. A fetch
+// in flight ends with ctx.
 func (s *Server) Run(ctx context.Context, httpAddr, metricsAddr string) error {
+	go s.refresh(ctx)
 	appListener, err := net.Listen("tcp", httpAddr)
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", httpAddr, err)
@@ -100,32 +114,26 @@ func (s *Server) Close() error {
 	return errors.Join(s.app.Shutdown(ctx), s.metricsHTTP.Shutdown(ctx))
 }
 
-// routes holds the service's routes. Replace /hello with the real ones; keep
-// the health endpoints, the probes in manifests/ use them.
-func routes() *http.ServeMux {
+// routes holds the allowlist routes. Keep the health endpoints: the probes in
+// manifests/ call them.
+func (s *Server) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeText(w, "ok\n")
 	})
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
-		writeText(w, "ready\n")
+	mux.HandleFunc("GET /readyz", s.handleReady)
+	mux.HandleFunc("GET /github", func(w http.ResponseWriter, r *http.Request) {
+		s.serveList(w, r, listKey("github", "github"))
 	})
-	mux.HandleFunc("GET /hello", hello)
+	mux.HandleFunc("GET /azure/{tag}", func(w http.ResponseWriter, r *http.Request) {
+		s.serveList(w, r, listKey("azure", r.PathValue("tag")))
+	})
+	mux.HandleFunc("GET /m365/{area}", func(w http.ResponseWriter, r *http.Request) {
+		s.serveList(w, r, listKey("m365", r.PathValue("area")))
+	})
+	// Catches every other path, so that one nobody serves answers 404.
+	mux.HandleFunc("GET /", s.handleIndex)
 	return mux
-}
-
-func hello(w http.ResponseWriter, r *http.Request) {
-	name := strings.TrimSpace(r.URL.Query().Get("name"))
-	if name == "" {
-		http.Error(w, "name must not be blank", http.StatusBadRequest)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(greeting{Message: "hello, " + name + "!"})
-}
-
-type greeting struct {
-	Message string `json:"message"`
 }
 
 // writeText sends a plain-text body. The content type and nosniff stop a

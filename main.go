@@ -1,5 +1,6 @@
-// Command iplist is an HTTP service skeleton: logfmt logs, traces,
-// metrics, health endpoints and a graceful shutdown.
+// Command iplist serves line-delimited IPv4 allowlists over HTTP, refreshed
+// from their sources: logfmt logs, traces, metrics, health endpoints and a
+// graceful shutdown.
 package main
 
 import (
@@ -13,6 +14,9 @@ import (
 	"syscall"
 	"time"
 
+	"git.stellar.study/stellar-study/iplist/internal/azure"
+	"git.stellar.study/stellar-study/iplist/internal/github"
+	"git.stellar.study/stellar-study/iplist/internal/m365"
 	"git.stellar.study/stellar-study/iplist/internal/server"
 	"git.stellar.study/stellar-study/iplist/internal/telemetry"
 )
@@ -22,6 +26,8 @@ type config struct {
 	metricsAddr     string
 	logLevel        slog.Level
 	shutdownTimeout time.Duration
+	refreshInterval time.Duration
+	fetchTimeout    time.Duration
 }
 
 // loadConfig reads the environment, with defaults that suit local runs.
@@ -31,6 +37,8 @@ func loadConfig(getenv func(string) string) (config, error) {
 		metricsAddr:     ":9090",
 		logLevel:        slog.LevelInfo,
 		shutdownTimeout: 10 * time.Second,
+		refreshInterval: time.Hour,
+		fetchTimeout:    30 * time.Second,
 	}
 	for name, dst := range map[string]*string{"HTTP_ADDR": &cfg.httpAddr, "METRICS_ADDR": &cfg.metricsAddr} {
 		if value := getenv(name); value != "" {
@@ -48,12 +56,24 @@ func loadConfig(getenv func(string) string) (config, error) {
 	default:
 		return cfg, fmt.Errorf("LOG_LEVEL %q: want debug, info, warn or error", getenv("LOG_LEVEL"))
 	}
-	if value := getenv("SHUTDOWN_TIMEOUT"); value != "" {
+	for _, setting := range []struct {
+		name    string
+		dst     *time.Duration
+		example string
+	}{
+		{"SHUTDOWN_TIMEOUT", &cfg.shutdownTimeout, "10s"},
+		{"REFRESH_INTERVAL", &cfg.refreshInterval, "1h"},
+		{"FETCH_TIMEOUT", &cfg.fetchTimeout, "30s"},
+	} {
+		value := getenv(setting.name)
+		if value == "" {
+			continue
+		}
 		parsed, err := time.ParseDuration(value)
 		if err != nil || parsed <= 0 {
-			return cfg, fmt.Errorf("SHUTDOWN_TIMEOUT %q: want a positive duration such as 10s", value)
+			return cfg, fmt.Errorf("%s %q: want a positive duration such as %s", setting.name, value, setting.example)
 		}
-		cfg.shutdownTimeout = parsed
+		*setting.dst = parsed
 	}
 	return cfg, nil
 }
@@ -83,6 +103,12 @@ func run(ctx context.Context, getenv func(string) string) error {
 		Registry:        telemetry.NewRegistry(),
 		HandlerTimeout:  10 * time.Second,
 		ShutdownTimeout: cfg.shutdownTimeout,
+		Sources: []server.Source{
+			azure.NewSource(cfg.fetchTimeout),
+			github.NewSource(cfg.fetchTimeout),
+			m365.NewSource(cfg.fetchTimeout),
+		},
+		RefreshInterval: cfg.refreshInterval,
 	})
 	err = errors.Join(svc.Run(ctx, cfg.httpAddr, cfg.metricsAddr), stopTracing(context.WithoutCancel(ctx)))
 	if err != nil {
